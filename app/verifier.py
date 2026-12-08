@@ -5,6 +5,7 @@ The model output is explicitly an uncalibrated assessment, not a fact guarantee.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from typing import Any
@@ -78,25 +79,38 @@ async def assess_claim(claim: str, evidence: list[dict[str, Any]]) -> dict[str, 
             payload = response.json()
     except httpx.HTTPError as exc:
         raise BifrostVerificationError(f"Bifrost verifier request failed: {type(exc).__name__}") from exc
+    except (ValueError, TypeError) as exc:
+        raise BifrostVerificationError("Bifrost verifier returned an invalid response body") from exc
 
-    choices = payload.get("choices") or []
-    if not choices:
-        raise BifrostVerificationError("Bifrost verifier returned no choices")
-    content = (choices[0].get("message") or {}).get("content")
+    if not isinstance(payload, dict):
+        raise BifrostVerificationError("Bifrost verifier response must be a JSON object")
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise BifrostVerificationError("Bifrost verifier returned no valid choices")
+    message = choices[0].get("message")
+    if not isinstance(message, dict):
+        raise BifrostVerificationError("Bifrost verifier returned no valid message")
+    content = message.get("content")
     if not isinstance(content, str):
         raise BifrostVerificationError("Bifrost verifier returned no text")
     result = _parse_json(content)
 
     verdict = result.get("verdict")
-    if verdict not in ALLOWED_VERDICTS:
+    if not isinstance(verdict, str) or verdict not in ALLOWED_VERDICTS:
         raise BifrostVerificationError("Bifrost verifier returned an unsupported verdict")
 
     freshness = result.get("freshness_score")
-    if freshness is not None and (isinstance(freshness, bool) or not isinstance(freshness, (int, float)) or not 0 <= freshness <= 100):
-        raise BifrostVerificationError("freshness_score must be 0-100 or null")
+    if freshness is not None and (
+        isinstance(freshness, bool) or not isinstance(freshness, (int, float))
+        or not math.isfinite(freshness) or not 0 <= freshness <= 100
+    ):
+        raise BifrostVerificationError("freshness_score must be a finite number from 0-100 or null")
     confidence = result.get("confidence")
-    if confidence is not None and (isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1):
-        raise BifrostVerificationError("confidence must be 0-1 or null")
+    if confidence is not None and (
+        isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+        or not math.isfinite(confidence) or not 0 <= confidence <= 1
+    ):
+        raise BifrostVerificationError("confidence must be a finite number from 0-1 or null")
 
     return {
         "verdict": verdict,

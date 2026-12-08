@@ -1,4 +1,5 @@
 from pathlib import Path
+import asyncio
 import os
 
 from fastapi import FastAPI, HTTPException, Request
@@ -10,6 +11,7 @@ from app.verify import extract_atomic_claims, initial_temporal_label, search_evi
 from app.verifier import BifrostVerificationError, assess_claim
 
 MAX_CLAIMS_PER_REQUEST = 12
+MAX_CONCURRENT_CLAIMS = 3
 
 app = FastAPI(
     title="VeriFact AI",
@@ -26,7 +28,16 @@ async def security_headers(request: Request, call_next):
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-    response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+        "img-src 'self' data: https:; font-src 'self'; object-src 'none'; base-uri 'self'; "
+        "form-action 'self'; frame-ancestors 'none'",
+    )
+    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+    response.headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
+    response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -64,51 +75,61 @@ async def verify_answer(request: VerifyRequest):
             detail=f"Answer split into {len(claims)} claims. Limit is {MAX_CLAIMS_PER_REQUEST} per request; shorten or split the answer.",
         )
 
-    results = []
-    assessed_count = 0
-    for index, claim in enumerate(claims, start=1):
-        try:
-            evidence = await search_evidence(claim, request.max_results_per_claim)
-        except RuntimeError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"Evidence search failed: {type(exc).__name__}") from exc
+    semaphore = asyncio.Semaphore(MAX_CONCURRENT_CLAIMS)
 
-        assessment_failed = False
-        try:
-            assessment = await assess_claim(claim, evidence)
-        except BifrostVerificationError as exc:
-            assessment_failed = True
-            assessment = {
-                "verdict": "inconclusive",
-                "rationale": f"Verifier unavailable or invalid response: {exc}",
-                "freshness_score": None,
-                "freshness_score_status": "not_assessed",
-                "confidence": None,
-                "confidence_status": "not_assessed",
+    async def verify_one(index: int, claim: str) -> dict:
+        async with semaphore:
+            try:
+                evidence = await search_evidence(claim, request.max_results_per_claim)
+            except RuntimeError as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"Evidence search failed: {type(exc).__name__}") from exc
+
+            assessment_failed = False
+            try:
+                assessment = await assess_claim(claim, evidence)
+            except BifrostVerificationError as exc:
+                assessment_failed = True
+                assessment = {
+                    "verdict": "inconclusive",
+                    "rationale": f"Verifier unavailable or invalid response: {exc}",
+                    "freshness_score": None,
+                    "freshness_score_status": "not_assessed",
+                    "confidence": None,
+                    "confidence_status": "not_assessed",
+                }
+
+            if assessment is None:
+                assessment = {
+                    "verdict": "inconclusive",
+                    "rationale": "Bifrost is not configured; evidence was retrieved but not assessed.",
+                    "freshness_score": None,
+                    "freshness_score_status": "not_assessed",
+                    "confidence": None,
+                    "confidence_status": "not_assessed",
+                }
+
+            assessment_status = (
+                "failed" if assessment_failed
+                else "not_configured" if assessment.get("model") is None
+                else "assessed"
+            )
+            return {
+                "claim_id": f"claim-{index}",
+                "claim": claim,
+                "temporal_sensitivity": initial_temporal_label(claim),
+                "assessment_status": assessment_status,
+                **assessment,
+                "evidence": evidence,
             }
 
-        if assessment is None:
-            assessment = {
-                "verdict": "inconclusive",
-                "rationale": "Bifrost is not configured; evidence was retrieved but not assessed.",
-                "freshness_score": None,
-                "freshness_score_status": "not_assessed",
-                "confidence": None,
-                "confidence_status": "not_assessed",
-            }
-        elif not assessment_failed:
-            assessed_count += 1
-
-        results.append({
-            "claim_id": f"claim-{index}",
-            "claim": claim,
-            "temporal_sensitivity": initial_temporal_label(claim),
-            "assessment_status": "failed" if assessment_failed else ("not_configured" if assessment.get("model") is None else "assessed"),
-            **assessment,
-            "evidence": evidence,
-        })
-
+    # Bounded concurrency preserves result order while avoiding a long serial
+    # search/model round trip for every claim in a multi-claim answer.
+    results = await asyncio.gather(
+        *(verify_one(index, claim) for index, claim in enumerate(claims, start=1))
+    )
+    assessed_count = sum(result["assessment_status"] == "assessed" for result in results)
     verification_status = (
         "model_assessed" if assessed_count == len(results)
         else "partially_assessed" if assessed_count > 0
@@ -122,7 +143,6 @@ async def verify_answer(request: VerifyRequest):
         "assessed_claim_count": assessed_count,
         "assessment_warning": "LLM verdicts and freshness scores are uncalibrated model assessments, not guarantees.",
     }
-
 
 app.mount(
     "/ui",

@@ -39,3 +39,77 @@ def test_assess_claim_rejects_boolean_freshness_score(monkeypatch):
     monkeypatch.setattr("app.verifier.httpx.AsyncClient",Client)
     with pytest.raises(BifrostVerificationError):
         asyncio.run(assess_claim("claim",[]))
+
+
+def test_assess_claim_rejects_non_object_provider_payload(monkeypatch):
+    class Response:
+        def raise_for_status(self): return None
+        def json(self): return []
+
+    class Client:
+        def __init__(self, *args, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): return False
+        async def post(self, *args, **kwargs): return Response()
+
+    monkeypatch.setenv("BIFROST_BASE_URL", "http://bifrost.local")
+    monkeypatch.setenv("BIFROST_MODEL", "test/model")
+    monkeypatch.setattr("app.verifier.httpx.AsyncClient", Client)
+    with pytest.raises(BifrostVerificationError, match="JSON object"):
+        asyncio.run(assess_claim("claim", []))
+
+
+def test_assess_claim_rejects_non_string_verdict(monkeypatch):
+    class Response:
+        def raise_for_status(self): return None
+        def json(self):
+            return {"choices": [{"message": {"content": '{"verdict":[],"rationale":"x"}'}}]}
+
+    class Client:
+        def __init__(self, *args, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): return False
+        async def post(self, *args, **kwargs): return Response()
+
+    monkeypatch.setenv("BIFROST_BASE_URL", "http://bifrost.local")
+    monkeypatch.setenv("BIFROST_MODEL", "test/model")
+    monkeypatch.setattr("app.verifier.httpx.AsyncClient", Client)
+    with pytest.raises(BifrostVerificationError, match="unsupported verdict"):
+        asyncio.run(assess_claim("claim", []))
+
+
+def test_assess_claim_rejects_non_finite_freshness_score(monkeypatch):
+    class Response:
+        def raise_for_status(self): return None
+        def json(self):
+            return {"choices": [{"message": {"content": '{"verdict":"supported","rationale":"x","freshness_score":NaN,"confidence":0.5}'}}]}
+
+    class Client:
+        def __init__(self, *args, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): return False
+        async def post(self, *args, **kwargs): return Response()
+
+    monkeypatch.setenv("BIFROST_BASE_URL", "http://bifrost.local")
+    monkeypatch.setenv("BIFROST_MODEL", "test/model")
+    monkeypatch.setattr("app.verifier.httpx.AsyncClient", Client)
+    with pytest.raises(BifrostVerificationError, match="finite number"):
+        asyncio.run(assess_claim("claim", []))
+
+
+def test_assess_claim_converts_invalid_json_body_to_gateway_error(monkeypatch):
+    class Response:
+        def raise_for_status(self): return None
+        def json(self): raise ValueError("invalid JSON")
+
+    class Client:
+        def __init__(self, *args, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): return False
+        async def post(self, *args, **kwargs): return Response()
+
+    monkeypatch.setenv("BIFROST_BASE_URL", "http://bifrost.local")
+    monkeypatch.setenv("BIFROST_MODEL", "test/model")
+    monkeypatch.setattr("app.verifier.httpx.AsyncClient", Client)
+    with pytest.raises(BifrostVerificationError, match="invalid response body"):
+        asyncio.run(assess_claim("claim", []))

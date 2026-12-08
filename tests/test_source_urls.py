@@ -11,3 +11,8 @@ def test_safe_source_url_rejects_non_web_schemes():
     assert safe_source_url("file:///etc/passwd") is None
     assert safe_source_url("not-a-url") is None
     assert safe_source_url(None) is None
+
+
+def test_safe_source_url_rejects_embedded_credentials_and_malformed_authority():
+    assert safe_source_url("https://user:password@example.com/private") is None
+    assert safe_source_url("https://[broken") is None

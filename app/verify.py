@@ -9,6 +9,7 @@ import json
 import os
 import re
 from datetime import datetime, timezone
+import math
 from typing import Any
 from urllib.parse import urlparse
 
@@ -122,10 +123,19 @@ def safe_source_url(value: Any) -> str | None:
     """Allow only absolute HTTP(S) URLs in evidence links."""
     if not isinstance(value, str):
         return None
-    parsed = urlparse(value.strip())
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+    try:
+        parsed = urlparse(value.strip())
+        # Evidence links must be ordinary web URLs; reject embedded credentials.
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            return None
+        return parsed._replace(fragment="").geturl()
+    except ValueError:
         return None
-    return value.strip()
 
 
 async def search_evidence(claim: str, max_results: int = 5) -> list[dict[str, Any]]:
@@ -148,17 +158,35 @@ async def search_evidence(claim: str, max_results: int = 5) -> list[dict[str, An
         response.raise_for_status()
         payload = response.json()
 
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        raise RuntimeError("Tavily returned an invalid search response")
+
     retrieved_at = datetime.now(timezone.utc).isoformat()
     evidence = []
-    for item in payload.get("results", []):
+    for item in payload["results"]:
+        if not isinstance(item, dict):
+            continue
+        source_url = safe_source_url(item.get("url"))
+        if not source_url:
+            continue
+        raw_score = item.get("score")
+        score = (
+            float(raw_score)
+            if isinstance(raw_score, (int, float)) and not isinstance(raw_score, bool)
+            and math.isfinite(raw_score)
+            else None
+        )
+        title = item.get("title")
+        snippet = item.get("content")
+        published_date = item.get("published_date")
         evidence.append({
-            "title": item.get("title"),
-            "url": safe_source_url(item.get("url")),
-            "snippet": item.get("content"),
-            "source_score": item.get("score"),
-            "published_date": item.get("published_date"),
+            "title": title[:500] if isinstance(title, str) else None,
+            "url": source_url,
+            "snippet": snippet[:5000] if isinstance(snippet, str) else None,
+            "source_score": score,
+            "published_date": published_date[:100] if isinstance(published_date, str) else None,
             "retrieved_at": retrieved_at,
-            "source_authority": classify_source_authority(safe_source_url(item.get("url"))),
+            "source_authority": classify_source_authority(source_url),
         })
     evidence.sort(
         key=lambda item: (

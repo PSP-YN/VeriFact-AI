@@ -120,3 +120,38 @@ def test_evaluation_rejects_mismatched_and_empty_data():
         evaluate_verdicts(["supported"], ["supported", "contradicted"])
     with pytest.raises(ValueError):
         evaluate_verdicts([], [])
+
+
+def test_verify_bounds_concurrency_and_preserves_claim_order(monkeypatch):
+    import asyncio
+
+    async def fake_extract(answer):
+        return ([f"claim {i}" for i in range(1, 8)], "bifrost_atomic")
+
+    active = 0
+    peak = 0
+
+    async def fake_search(claim, max_results=5):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return []
+
+    async def fake_assess(claim, evidence):
+        return {
+            "verdict": "inconclusive", "rationale": "test", "freshness_score": None,
+            "freshness_score_status": "not_assessed", "confidence": None,
+            "confidence_status": "not_assessed", "model": "test-model",
+        }
+
+    monkeypatch.setattr("app.main.extract_atomic_claims", fake_extract)
+    monkeypatch.setattr("app.main.search_evidence", fake_search)
+    monkeypatch.setattr("app.main.assess_claim", fake_assess)
+    response = client.post("/api/v1/verify", json={"answer": "multi claim answer"})
+    assert response.status_code == 200
+    payload = response.json()
+    assert [item["claim"] for item in payload["claims"]] == [f"claim {i}" for i in range(1, 8)]
+    assert peak <= 3
+    assert payload["assessed_claim_count"] == 7
