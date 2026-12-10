@@ -110,7 +110,7 @@ async def extract_atomic_claims(answer: str) -> tuple[list[str], str]:
         content = (choices[0].get("message") or {}).get("content") if choices else None
         if not isinstance(content, str):
             raise ValueError("Claim extractor returned no text")
-        return parse_atomic_claims(content), "model_atomic"
+        return parse_atomic_claims(content), "bifrost_atomic"
     except (httpx.HTTPError, ValueError, json.JSONDecodeError, TypeError, KeyError):
         return extract_claims(answer), "sentence_split_fallback"
 
@@ -189,6 +189,11 @@ def temporal_sensitivity(claim: str) -> str:
         r"maintained|security updates?|security patches?|end[- ]of[- ]life|EOL)\b"
     )
     return "time_sensitive" if re.search(pattern, claim, re.IGNORECASE) else "not_obviously_time_sensitive"
+
+
+def initial_temporal_label(claim: str) -> str:
+    """Backward-compatible label used by the existing test and client contract."""
+    return "time_sensitive" if temporal_sensitivity(claim) == "time_sensitive" else "temporal_sensitivity_unknown"
 
 
 def source_coverage(evidence: list[dict[str, Any]]) -> dict[str, Any]:
