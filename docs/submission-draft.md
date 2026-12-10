@@ -1,76 +1,66 @@
-# VeriFact AI — Hackathon submission draft
+# VeriFact — AI OpenBuild submission draft
 
-> **DRAFT ONLY — not submitted.** Requires project owner review, live integration verification, and final approval.
+> Draft only. Final submission must match the merged code, tested behavior, and publicly accessible deployment.
 
-## Track and problem statement
+## Project title
+VeriFact — Evidence Intelligence
 
-- Track: Tavily Track
-- Problem statement: Build a Stale-Answer Detector for AI Applications
-
-## Project summary
-
-VeriFact AI is a claim-level freshness verification layer for AI-generated answers. It decomposes an answer into independently reviewable claims, retrieves live evidence through Tavily, and uses Bifrost to assess whether the evidence supports, contradicts, or suggests the claim may be stale.
+## One-line description
+An evidence-first AI reliability engine that breaks AI-generated answers into claims, retrieves current sources, and links every model-assisted verdict to the exact passages used.
 
 ## Problem
-
-AI-generated answers can contain facts that were once correct but are now outdated, especially for software versions, pricing, regulations, product availability, and organizational information.
+A fluent AI answer can combine correct, outdated, unsupported, and contradictory statements. Reviewing the whole answer as one unit hides these differences, while a confident model-generated label is not proof.
 
 ## Solution
+VeriFact decomposes an answer into individual claims, retrieves candidate evidence for each claim, and asks an AI model to assess the passages. The model must map its assessment to specific evidence IDs. Deterministic validation downgrades categorical verdicts when the required evidence mapping is missing or invalid. Ambiguous and conflicting cases remain inconclusive.
 
-VeriFact AI combines Bifrost-based claim decomposition and evidence assessment with Tavily live research. It returns claim-level verdicts, source URLs, snippets, publication dates when available, retrieval timestamps, freshness scores, and confidence estimates.
+## Core experience
+- Paste an AI-generated answer.
+- Inspect extracted factual claims.
+- Review supported, contradicted, potentially stale, and inconclusive findings.
+- Inspect passage-level evidence IDs and source URLs.
+- Compare source domains and publication dates.
+- Export the complete JSON report for audit.
 
-## Implemented prototype capabilities
+## AI integration
+- Bifrost-hosted model for atomic claim extraction.
+- Bifrost-hosted model for evidence-constrained claim assessment.
+- Tavily Search API for live candidate evidence retrieval.
+- Deterministic Python validation for evidence IDs, verdict relations, source URLs, and source coverage.
 
-- Bifrost atomic claim extraction with sentence-splitting fallback
-- Tavily Search API evidence retrieval
-- Per-claim source URL, snippet, relevance score, publication date, retrieval timestamp, and conservative source-provenance hint
-- Bifrost evidence assessment
-- Supported / contradicted / potentially stale / inconclusive verdicts
-- Model-assessed freshness and confidence values with explicit uncalibrated status
-- 12-claim request limit to constrain API usage
-- HTTP(S)-only evidence links
-- Evaluation harness for accuracy, macro-F1, coverage, and freshness MAE
-- Browser dashboard and FastAPI endpoint
+AI is used for decomposition and contextual evidence reasoning. The API applies deterministic checks to the returned structure. Search relevance is not treated as truth.
 
-## Technology and AI usage
+## Technology
+Python 3.12, FastAPI, Pydantic, HTTPX, Tavily Search API, Bifrost OpenAI-compatible gateway, HTML, CSS, JavaScript, pytest, GitHub Actions, Vercel.
 
-- Python / FastAPI
-- Tavily Search API
-- Bifrost gateway and configured model providers
-- HTTPX / Pydantic
-- Pytest / GitHub Actions
-- HTML/CSS/JavaScript dashboard
+## Repository and demo
+- Repository: https://github.com/PSP-YN/VeriFact-AI
+- Dashboard: https://veri-fact-ai.vercel.app/ui/
+- Health: https://veri-fact-ai.vercel.app/health
+- API docs: https://veri-fact-ai.vercel.app/docs
 
-AI is used for claim extraction and evidence assessment. Tavily is used for live evidence retrieval. Metrics are computed by deterministic evaluation code when human-labeled ground truth is available.
+## Testing
+Automated tests cover provider output validation, unknown evidence references, unsupported categorical verdicts, URL safety, lookalike domains, source-domain diversity, and temporal-sensitivity triage. Report only the test results observed on the final submission commit. Do not claim benchmark accuracy without a sufficiently large independently labeled dataset.
 
-## Repository
+## Limitations
+- Search results are candidate evidence, not proof.
+- Domain diversity does not prove source independence.
+- Publication dates may be absent and are never inferred from retrieval timestamps.
+- Freshness and confidence values are uncalibrated model estimates, not probabilities.
+- The model can misread evidence; high-impact claims require qualified human review.
+- Live verification depends on the availability and quotas of Tavily and the configured Bifrost model.
 
-https://github.com/PSP-YN/VeriFact-AI
+## Pre-existing work and event contribution
+Pre-existing work: initial FastAPI service, Tavily retrieval, Bifrost gateway, first dashboard, initial CI and tests.
 
-## Hosted preview
+AI OpenBuild contribution: evidence-ID assessment contract, deterministic verdict guardrails, domain-diversity diagnostics, claim-level review interface, JSON export, expanded safety tests, and event-specific documentation.
 
-https://veri-fact-ai.vercel.app (public production dashboard; verify judge access in a clean session)
+## Team
+List each actual participant and their role in Devpost. Do not infer or fabricate team members.
 
-## Demo
-
-See [demo-script.md](demo-script.md) and the official Node.js EOL source-backed stale-claim example.
-
-## Known limitations to disclose
-
-- Freshness and confidence scores are uncalibrated
-- Verdict quality has not yet been measured on a sufficiently large human-labeled dataset
-- Source credibility ranking and source diversity are not fully implemented
-- Claim splitting falls back to sentence/line boundaries if Bifrost extraction fails
-- No persistent verification history yet
-- External integration requires Tavily API and Bifrost credentials
-
-## Submission checklist
-
-- [ ] Configure Tavily API key and a reachable Bifrost gateway/model
-- [ ] Run the Node.js EOL demo with live evidence
-- [ ] Build a reviewed, source-backed evaluation set
-- [ ] Report accuracy/F1/coverage only from actual evaluation runs
-- [ ] Record demo video
-- [ ] Finalize pitch deck
-- [ ] Owner review and explicit approval
-- [ ] Submit only after approval
+## Submission assets still required
+- [ ] Verify the production health endpoint in a clean browser session.
+- [ ] Record a short walkthrough showing live verification and the evidence map.
+- [ ] Add screenshots of the actual deployed build.
+- [ ] Confirm the repository and demo are accessible to judges without a permission request.
+- [ ] Confirm the final project description reflects only implemented features.

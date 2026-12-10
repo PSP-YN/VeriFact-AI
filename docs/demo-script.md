@@ -1,31 +1,21 @@
-# VeriFact AI demo walkthrough
+# VeriFact AI OpenBuild demo
 
-## Demo claim
+## Before recording
+- Open https://veri-fact-ai.vercel.app/health and confirm both Tavily and Bifrost are configured.
+- Open https://veri-fact-ai.vercel.app/ui/ in a clean browser session.
+- Do not record secrets, private provider dashboards, or personal data.
 
-Use the UI's **Load example stale claim** button:
+## Three-minute walkthrough
+1. Introduce the problem: a single AI answer can mix current facts, stale claims, and unsupported statements.
+2. Load the built-in Node.js 18 support example: "Node.js 18 is currently supported and receives security updates."
+3. Run verification. Show model-assisted extraction, the claim-level verdict, source coverage, and passage-level evidence mapping.
+4. Open the official Node.js EOL page returned by search. Explain why a retrieval timestamp is not a publication date.
+5. Load or paste an ambiguous claim. Show that the system stays inconclusive when evidence cannot be mapped to a supporting or contradicting passage.
+6. Export the JSON report and show that verdicts can be audited by evidence ID.
 
-> Node.js 18 is currently supported and receives security updates.
-
-This is intentionally outdated. The official Node.js End-of-Life table lists Node.js 18 as EOL; its last listed update was March 27, 2025, and its EOL date is April 30, 2025. EOL releases no longer receive project security fixes.
-
-Source: https://nodejs.org/en/about/eol
-
-The demo is a retrieval-and-assessment example, not a precomputed answer. The actual verdict should be based on live Tavily results and the selected Bifrost model.
-
-## Live demo steps
-
-1. Open the production dashboard: https://veri-fact-ai.vercel.app/ui/
-2. Confirm the health indicator shows Tavily configured and Bifrost configured. If either is unavailable, do not present verification as working; use the setup checklist first.
-3. Load the example claim.
-4. Click **Verify claims**.
-5. Show the claim extraction method and per-claim assessment.
-6. Open the official Node.js source link returned by Tavily.
-7. Explain the difference between:
-   - claim verdict (supported / contradicted / potentially stale / inconclusive)
-   - freshness score (uncalibrated model assessment)
-   - source publication date (may be absent)
-   - retrieval timestamp (when VeriFact queried Tavily)
-
-## Judge-facing caveat
-
-A correct retrieval does not automatically guarantee a correct LLM verdict. The current freshness and confidence scores are uncalibrated. The team will report accuracy, macro-F1, coverage, and freshness-score MAE only after evaluating against human-labeled, source-backed cases.
+## What to say about limitations
+- Search results are candidate evidence, not proof.
+- Domain diversity is a coverage signal, not proof of independent ownership.
+- Freshness and confidence estimates are uncalibrated.
+- No benchmark accuracy is claimed until a sufficiently large human-labeled set is evaluated.
+- High-impact claims require qualified human review.
