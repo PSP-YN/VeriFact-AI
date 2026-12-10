@@ -1,126 +1,52 @@
-# VeriFact AI
+# VeriFact — Evidence Intelligence
 
-A claim-level freshness and verification layer for AI-generated answers. It identifies potentially time-sensitive claims, retrieves current evidence with Tavily, and uses Bifrost to assess evidence when configured.
+**Trust what AI tells you. Verify it claim by claim.**
 
-> Hackathon MVP in active development. Verdicts and model-generated freshness/confidence scores are uncalibrated assessments, not truth guarantees.
+VeriFact turns an AI-generated answer into an auditable evidence review. It extracts individual factual claims, retrieves current candidate sources, and uses an AI model to map each verdict to the exact passages that support or contradict it. When evidence is missing, ambiguous, or unmapped, the system abstains instead of inventing certainty.
 
-## Live deployment
+## Live demo
+- Dashboard: https://veri-fact-ai.vercel.app/ui/
+- Health: https://veri-fact-ai.vercel.app/health
+- API docs: https://veri-fact-ai.vercel.app/docs
+- Repository: https://github.com/PSP-YN/VeriFact-AI
 
-- **Dashboard:** https://veri-fact-ai.vercel.app/ui/
-- **Health:** https://veri-fact-ai.vercel.app/health
-- **API docs:** https://veri-fact-ai.vercel.app/docs
-- **OpenAPI:** https://veri-fact-ai.vercel.app/openapi.json
+## What makes it different
+- Claim-level, not answer-level, verification.
+- Evidence IDs connect each model rationale to specific retrieved passages.
+- Deterministic guardrails downgrade categorical verdicts that lack matching evidence mappings.
+- Source-domain diversity is shown as a coverage diagnostic, never a truth score.
+- Missing publication dates remain unknown; retrieval time is not treated as publication time.
+- No aggregate truth/confidence score is displayed.
 
-The hosted demo uses live Tavily evidence retrieval and a Bifrost model gateway on the project owner’s laptop through an authenticated Cloudflare Quick Tunnel. The laptop, Bifrost, proxy, and tunnel must remain online for model assessment. This is a temporary hackathon demo bridge, not an always-on production gateway. Check `/health` for provider configuration status.
+## Workflow
+1. Paste an AI-generated answer.
+2. Decompose it into independently reviewable claims.
+3. Retrieve candidate evidence for each claim using Tavily.
+4. Assess each claim with the configured Bifrost model.
+5. Inspect the claim verdict, mapped passages, source domains, publication dates, and limitations.
+6. Export the JSON report for reproducibility.
 
-## Architecture
+## Stack
+Python 3.12, FastAPI, Pydantic, HTTPX, Tavily Search API, Bifrost model gateway, HTML/CSS/JavaScript, pytest, GitHub Actions, Vercel.
 
-See [`docs/architecture.md`](docs/architecture.md) for the verification pipeline and evaluation flow. For the secured local Bifrost demo gateway, see [`docs/BIFROST_GATEWAY.md`](docs/BIFROST_GATEWAY.md).
-
-## Current implementation
-
-- FastAPI backend and browser dashboard
-- Bifrost-based atomic claim extraction with sentence/line fallback
-- Tavily Search API evidence retrieval
-- Source title, URL, snippet, relevance score, publication date, retrieval timestamp, and conservative source-provenance hint
-- Temporal-sensitivity heuristic
-- Bifrost OpenAI-compatible model assessment
-- Evidence-only fallback when Bifrost is not configured
-- Validation of verdict and score fields
-- Human-labeled evaluation metrics (accuracy, macro-F1, coverage, freshness MAE)
-- Request cap of 12 claims to control external API usage
-- HTTP(S)-only source-link validation
-- Baseline security headers and `no-store` for API responses
-- Pytest and GitHub Actions CI
-
-## Quick start
-
-Requirements: Python 3.12+, a Tavily API key, and optionally a Bifrost gateway/model.
-
+## Run locally
 ```bash
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-# Edit .env and add your Tavily key; configure Bifrost if desired.
+# Add TAVILY_API_KEY and BIFROST_BASE_URL / BIFROST_MODEL / BIFROST_API_KEY
 uvicorn app.main:app --reload --env-file .env
 ```
-
-Open http://localhost:8000 for the dashboard and http://localhost:8000/docs for API docs.
+Open http://localhost:8000/ui/ and http://localhost:8000/docs.
 
 ## Tests
-
-Run the automated test suite locally:
-
 ```bash
 pytest -q
 ```
 
-GitHub Actions runs the test suite on pushes and pull requests to `main`.
+## Limitations
+Model verdicts are not truth guarantees. Search relevance is not proof. Source labels are conservative hints, not credibility ratings. Freshness and confidence estimates are uncalibrated. No benchmark accuracy is claimed until the system is evaluated on a sufficiently large independently labeled dataset. Consequential claims require human review.
 
-## Environment
-
-```env
-TAVILY_API_KEY=your_tavily_key
-BIFROST_BASE_URL=http://localhost:8081
-BIFROST_API_KEY=your_authenticated_proxy_bearer_token
-BIFROST_MODEL=provider/model-route
-```
-
-Keep actual keys in your local `.env`; never commit them.
-
-## API
-
-- `GET /health` — service and configuration status
-- `POST /api/v1/verify` — claim extraction, Tavily search, and optional Bifrost assessment
-
-Example:
-
-```json
-{
-  "answer": "The latest version of Example API is v3. Example pricing is $10/month.",
-  "max_results_per_claim": 5
-}
-```
-
-## Demo
-
-See [`docs/demo-script.md`](docs/demo-script.md) for the official Node.js 18 EOL stale-claim walkthrough and judge-facing explanation.
-
-## Important limitations
-
-- When Bifrost is configured, claim decomposition uses the selected model; without it or on extractor failure, the app falls back to sentence/line splitting.
-- Tavily relevance is not proof of claim truth.
-- Bifrost assessments and score outputs are not calibrated against a ground-truth dataset yet.
-- Source provenance labels are conservative domain heuristics, not proof that a source is authoritative for a particular claim.
-- Evidence publication dates may be absent; the system must not silently treat retrieval time as publication time.
-- This MVP does not yet implement production-grade distributed rate limiting, durable job processing, or benchmark-backed score calibration.
-- The UI displays sources returned for each claim and the assessment status.
-
-## Roadmap
-
-1. Add a curated benchmark of current vs stale claims
-2. Improve atomic claim extraction and temporal fact types
-3. Implement source authority, contradiction handling and source diversity
-4. Calibrate freshness score against ground-truth examples
-5. Add distributed rate limits, caching, retries, and multi-claim concurrency
-6. Validate end-to-end behavior with live Tavily and Bifrost keys
-
-## Hackathon
-
-Geek Room Global AI Hackathon — Tavily Track: “Build a Stale-Answer Detector for AI Applications.”
-
-## Vercel environment
-
-Set these values in Vercel Project Settings → Environment Variables. Never commit credentials:
-
-- `TAVILY_API_KEY`: Tavily search key.
-- `BIFROST_BASE_URL`: reachable gateway URL. **Do not use localhost** for Vercel because it refers to the serverless runtime.
-- `BIFROST_API_KEY`: bearer token for the authenticated inference proxy (not the Gemini provider key).
-- `BIFROST_MODEL`: configured Bifrost model route.
-
-After setting or changing environment variables, redeploy and confirm `/health` reports both providers configured. Environment values are not shown by health endpoint.
-
-## Privacy
-
-The answer text is sent to the configured Bifrost model for claim extraction when enabled. Extracted claims are sent to Tavily for search, and claim/evidence text is sent to Bifrost for assessment. Avoid submitting confidential or personal information. The app does not persist answer history in a database in this MVP; provider logging follows the configured service policies.
+## AI OpenBuild
+See [docs/AI_OPENBUILD.md](docs/AI_OPENBUILD.md) for the competition framing, AI contribution, demo, testing, limitations, and distinction between pre-existing and event work.

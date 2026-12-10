@@ -11,6 +11,7 @@ def test_health_endpoint_and_security_headers():
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["service"] == "VeriFact AI"
+    assert response.json()["version"] == "1.0.0"
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
     assert response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
@@ -18,16 +19,16 @@ def test_health_endpoint_and_security_headers():
 
 def test_verify_endpoint_with_mocked_external_services(monkeypatch):
     async def fake_search(claim, max_results=5):
-        return [{"title": "Example source", "url": "https://example.org", "snippet": "Evidence text", "retrieved_at": "test"}]
+        return [{"evidence_id": "E1", "domain": "example.org", "title": "Example source",
+                 "url": "https://example.org", "snippet": "Evidence text", "retrieved_at": "test"}]
 
     async def fake_assess(claim, evidence):
         return {
-            "verdict": "supported",
-            "rationale": "Mocked unit-test assessment",
-            "freshness_score": 90,
-            "freshness_score_status": "model_assessment_uncalibrated",
-            "confidence": 0.8,
-            "confidence_status": "model_estimate_uncalibrated",
+            "verdict": "supported", "rationale": "Mocked unit-test assessment",
+            "evidence_assessments": [{"evidence_id": "E1", "relation": "supports", "explanation": "Direct match"}],
+            "evidence_mapping_status": "mapped",
+            "freshness_score": 90, "freshness_score_status": "model_assessment_uncalibrated",
+            "confidence": 0.8, "confidence_status": "model_estimate_uncalibrated",
             "model": "test-model",
         }
 
@@ -40,6 +41,8 @@ def test_verify_endpoint_with_mocked_external_services(monkeypatch):
     assert payload["claim_count"] == 1
     assert payload["claims"][0]["verdict"] == "supported"
     assert payload["claims"][0]["assessment_status"] == "assessed"
+    assert payload["claims"][0]["evidence_assessments"][0]["evidence_id"] == "E1"
+    assert payload["claims"][0]["source_coverage"]["independent_domain_count"] == 1
     assert payload["verification_status"] == "model_assessed"
     assert payload["claims"][0]["freshness_score"] == 90
 
@@ -67,6 +70,7 @@ def test_failed_bifrost_assessment_is_not_counted_as_assessed(monkeypatch):
     assert payload["assessed_claim_count"] == 0
     assert payload["claims"][0]["verdict"] == "inconclusive"
     assert payload["claims"][0]["assessment_status"] == "failed"
+    assert payload["claims"][0]["review_required"] is True
 
 
 def test_partial_assessment_is_reported_explicitly(monkeypatch):
@@ -81,12 +85,10 @@ def test_partial_assessment_is_reported_explicitly(monkeypatch):
             from app.verifier import BifrostVerificationError
             raise BifrostVerificationError("simulated provider timeout")
         return {
-            "verdict": "supported",
-            "rationale": "Test assessment",
-            "freshness_score": 80,
-            "freshness_score_status": "model_assessment_uncalibrated",
-            "confidence": 0.7,
-            "confidence_status": "model_estimate_uncalibrated",
+            "verdict": "supported", "rationale": "Test assessment",
+            "evidence_assessments": [], "evidence_mapping_status": "no_evidence_mapping",
+            "freshness_score": 80, "freshness_score_status": "model_assessment_uncalibrated",
+            "confidence": 0.7, "confidence_status": "model_estimate_uncalibrated",
             "model": "test-model",
         }
 
@@ -110,7 +112,6 @@ def test_evaluation_metrics_and_freshness_mae():
     assert metrics["sample_count"] == 3
     assert metrics["accuracy"] == pytest.approx(2 / 3, abs=0.0001)
     assert metrics["coverage"] == pytest.approx(2 / 3, abs=0.0001)
-    # Only the two labeled examples count: absolute errors 10 and 0 => MAE 5.
     assert metrics["freshness_mae"] == 5
     assert metrics["freshness_mae_sample_count"] == 2
 
@@ -126,7 +127,7 @@ def test_verify_bounds_concurrency_and_preserves_claim_order(monkeypatch):
     import asyncio
 
     async def fake_extract(answer):
-        return ([f"claim {i}" for i in range(1, 8)], "bifrost_atomic")
+        return ([f"claim {i}" for i in range(1, 8)], "model_atomic")
 
     active = 0
     peak = 0
@@ -141,7 +142,8 @@ def test_verify_bounds_concurrency_and_preserves_claim_order(monkeypatch):
 
     async def fake_assess(claim, evidence):
         return {
-            "verdict": "inconclusive", "rationale": "test", "freshness_score": None,
+            "verdict": "inconclusive", "rationale": "test", "evidence_assessments": [],
+            "evidence_mapping_status": "no_evidence_mapping", "freshness_score": None,
             "freshness_score_status": "not_assessed", "confidence": None,
             "confidence_status": "not_assessed", "model": "test-model",
         }

@@ -7,22 +7,21 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
-from app.verify import extract_atomic_claims, initial_temporal_label, search_evidence
+from app.verify import extract_atomic_claims, temporal_sensitivity, search_evidence, source_coverage
 from app.verifier import BifrostVerificationError, assess_claim
 
 MAX_CLAIMS_PER_REQUEST = 12
 MAX_CONCURRENT_CLAIMS = 3
 
 app = FastAPI(
-    title="VeriFact AI",
-    version="0.1.0",
-    description="Claim-level freshness and evidence retrieval for AI answers",
+    title="VeriFact — Evidence Intelligence",
+    version="1.0.0",
+    description="Claim-level evidence retrieval, freshness triage and explainable AI assessment.",
 )
 
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
-    """Apply baseline browser security headers and prevent caching sensitive API results."""
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
@@ -58,15 +57,18 @@ def health():
     return {
         "status": "ok",
         "service": "VeriFact AI",
-        "version": "0.1.0",
+        "version": "1.0.0",
         "tavily_configured": bool(os.getenv("TAVILY_API_KEY")),
         "bifrost_configured": bool(os.getenv("BIFROST_BASE_URL") and os.getenv("BIFROST_MODEL")),
+        "verification_mode": "evidence_plus_model" if (
+            os.getenv("TAVILY_API_KEY") and os.getenv("BIFROST_BASE_URL") and os.getenv("BIFROST_MODEL")
+        ) else "degraded_or_unconfigured",
     }
 
 
 @app.post("/api/v1/verify")
 async def verify_answer(request: VerifyRequest):
-    claims, claim_extraction_method = await extract_atomic_claims(request.answer)
+    claims, extraction_method = await extract_atomic_claims(request.answer)
     if not claims:
         raise HTTPException(status_code=422, detail="No verifiable claims found in answer")
     if len(claims) > MAX_CLAIMS_PER_REQUEST:
@@ -89,43 +91,46 @@ async def verify_answer(request: VerifyRequest):
             assessment_failed = False
             try:
                 assessment = await assess_claim(claim, evidence)
-            except BifrostVerificationError as exc:
+            except BifrostVerificationError:
                 assessment_failed = True
-                assessment = {
-                    "verdict": "inconclusive",
-                    "rationale": f"Verifier unavailable or invalid response: {exc}",
-                    "freshness_score": None,
-                    "freshness_score_status": "not_assessed",
-                    "confidence": None,
-                    "confidence_status": "not_assessed",
-                }
+                assessment = None
 
             if assessment is None:
                 assessment = {
                     "verdict": "inconclusive",
-                    "rationale": "Bifrost is not configured; evidence was retrieved but not assessed.",
+                    "rationale": (
+                        "Evidence was retrieved but the configured model assessment is unavailable. "
+                        "No automated verdict is issued."
+                    ),
+                    "evidence_assessments": [],
+                    "evidence_mapping_status": "not_assessed",
                     "freshness_score": None,
                     "freshness_score_status": "not_assessed",
                     "confidence": None,
                     "confidence_status": "not_assessed",
+                    "model": None,
                 }
 
-            assessment_status = (
-                "failed" if assessment_failed
-                else "not_configured" if assessment.get("model") is None
-                else "assessed"
-            )
+            coverage = source_coverage(evidence)
             return {
                 "claim_id": f"claim-{index}",
                 "claim": claim,
-                "temporal_sensitivity": initial_temporal_label(claim),
-                "assessment_status": assessment_status,
+                "temporal_sensitivity": temporal_sensitivity(claim),
+                "assessment_status": (
+                    "failed" if assessment_failed
+                    else "not_configured" if assessment.get("model") is None
+                    else "assessed"
+                ),
                 **assessment,
                 "evidence": evidence,
+                "source_coverage": coverage,
+                "review_required": (
+                    assessment.get("verdict") == "inconclusive"
+                    or not coverage["has_multiple_domains"]
+                    or assessment.get("evidence_mapping_status") != "mapped"
+                ),
             }
 
-    # Bounded concurrency preserves result order while avoiding a long serial
-    # search/model round trip for every claim in a multi-claim answer.
     results = await asyncio.gather(
         *(verify_one(index, claim) for index, claim in enumerate(claims, start=1))
     )
@@ -135,14 +140,25 @@ async def verify_answer(request: VerifyRequest):
         else "partially_assessed" if assessed_count > 0
         else "evidence_only"
     )
+    verdict_counts = {
+        key: sum(item["verdict"] == key for item in results)
+        for key in ("supported", "contradicted", "potentially_stale", "inconclusive")
+    }
     return {
         "claims": results,
         "claim_count": len(results),
-        "claim_extraction_method": claim_extraction_method,
+        "claim_extraction_method": extraction_method,
         "verification_status": verification_status,
         "assessed_claim_count": assessed_count,
-        "assessment_warning": "LLM verdicts and freshness scores are uncalibrated model assessments, not guarantees.",
+        "verdict_counts": verdict_counts,
+        "review_required_count": sum(item["review_required"] for item in results),
+        "assessment_warning": (
+            "Verdicts are model-assisted assessments of retrieved passages, not guarantees of truth. "
+            "Search relevance is not proof; verify source context and dates. Freshness and confidence "
+            "values are uncalibrated and must not be interpreted as probabilities."
+        ),
     }
+
 
 app.mount(
     "/ui",
